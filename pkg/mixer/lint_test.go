@@ -17,6 +17,7 @@ package mixer
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/go-jsonnet"
@@ -460,5 +461,40 @@ func writeTempFile(t *testing.T, pattern string, contents string) (filename stri
 		if err := os.Remove(f.Name()); err != nil {
 			t.Errorf("failed to remove temp file: %v", err)
 		}
+	}
+}
+
+func TestLintDashboardIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, dashboard          string
+		missingTitle, missingUID bool
+	}{
+		{"classic", "{title: 'Classic', uid: 'classic'}", false, false},
+		{"v1", "{apiVersion: 'v1', metadata: {name: 'one'}, spec: {title: 'One'}}", false, false},
+		{"v2", "{apiVersion: 'dashboard.grafana.app/v2', metadata: {name: 'two'}, spec: {title: 'Two'}}", false, false},
+		{"empty uid", "{title: 'Classic', uid: ''}", false, true},
+		{"empty name", "{apiVersion: 'dashboard.grafana.app/v2', metadata: {name: ''}, spec: {title: 'Two'}}", false, true},
+		{"missing title", "{uid: 'classic'}", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file, cleanup := writeTempFile(t, "dashboard.jsonnet", "{grafanaDashboards: {'test.json': "+tc.dashboard+"}}")
+			defer cleanup()
+			errs := make(chan error)
+			go lintGrafanaDashboards(file, jsonnet.MakeVM(), errs)
+			var missingTitle, missingUID bool
+			for err := range errs {
+				switch {
+				case strings.HasPrefix(err.Error(), "dashboard has no title"):
+					missingTitle = true
+				case strings.HasPrefix(err.Error(), "dashboard has no UID"):
+					missingUID = true
+				case !strings.HasPrefix(err.Error(), "["):
+					t.Error(err)
+				}
+			}
+			if missingTitle != tc.missingTitle || missingUID != tc.missingUID {
+				t.Errorf("missing title = %t, missing UID = %t", missingTitle, missingUID)
+			}
+		})
 	}
 }
