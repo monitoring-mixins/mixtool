@@ -209,15 +209,21 @@ func lintGrafanaDashboards(filename string, vm *jsonnet.VM, errsOut chan<- error
 			continue
 		}
 
-		var title, uid string
-		if t, ok := db["title"]; ok {
-			title, _ = t.(string)
-		}
-		if u, ok := db["uid"]; ok {
-			uid, _ = u.(string)
+		dash, err := lint.NewDashboard(raw)
+		if err != nil {
+			errsOut <- fmt.Errorf("failed to parse the dashboard %s: %v", dashboardFilename, err)
+			continue
 		}
 
-		if title == "" {
+		// Classic dashboards use uid for links. Grafana dashboard resources
+		// store the same identifier in metadata.name.
+		uid, _ := db["uid"].(string)
+		if uid == "" {
+			metadata, _ := db["metadata"].(map[string]any)
+			uid, _ = metadata["name"].(string)
+		}
+
+		if dash.Title == "" {
 			errsOut <- fmt.Errorf("dashboard has no title: %s", dashboardFilename)
 		}
 		if uid == "" {
@@ -229,12 +235,6 @@ func lintGrafanaDashboards(filename string, vm *jsonnet.VM, errsOut chan<- error
 		configFilename := path.Join(path.Dir(filename), ".lint")
 		if err := config.Load(configFilename); err != nil {
 			errsOut <- fmt.Errorf("failed to load the dashboard-linter config file %s: %v", configFilename, err)
-			continue
-		}
-
-		dash, err := lint.NewDashboard(raw)
-		if err != nil {
-			errsOut <- fmt.Errorf("failed to parse the dashboard %s: %v", dashboardFilename, err)
 			continue
 		}
 
